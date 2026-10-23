@@ -1,108 +1,109 @@
 <?php
 
-class FreeObj {
+class FreeObj
+{
     public $tag; // 0 = Pure, 1 = Bind
     public $valueOrFa;
     public $binds;
 
-    public function __construct($tag, $valueOrFa, $binds = null) {
+    public function __construct($tag, $valueOrFa, $binds = null)
+    {
         $this->tag = $tag;
         $this->valueOrFa = $valueOrFa;
         $this->binds = $binds;
     }
 }
 
-class BindLeaf {
+class BindLeaf
+{
     public $k;
-    public function __construct($k) { $this->k = $k; }
+    public function __construct($k)
+    {
+        $this->k = $k;
+    }
 }
 
-class BindNode {
+class BindNode
+{
     public $left;
     public $right;
-    public function __construct($left, $right) {
+    public function __construct($left, $right)
+    {
         $this->left = $left;
         $this->right = $right;
     }
 }
 
-$exports['pureImpl'] = function($a) {
+$exports['pureImpl'] = function ($a) {
     return new FreeObj(0, $a);
 };
 
-$exports['liftF'] = function($fa) {
+$exports['liftF'] = function ($fa) {
     return new FreeObj(1, $fa);
 };
 
-$_bindImpl = function($free, $k) use (&$_bindImpl) {
-    
-    $newBinds = null;
+$exports['bindImpl'] = function ($free, $continuation) {
     if ($free->binds === null) {
-        $newBinds = new BindLeaf($k);
+        $newBinds = new BindLeaf($continuation);
     } else {
-        $newBinds = new BindNode($free->binds, new BindLeaf($k));
+        $newBinds = new BindNode($free->binds, new BindLeaf($continuation));
     }
     return new FreeObj($free->tag, $free->valueOrFa, $newBinds);
 };
 
-$exports['bindImpl'] = $_bindImpl;
-
-$_resumePrime = function($k, $j, $f) use (&$_resumePrime) {
-    
+$exports['resumePrime'] = function ($onBind, $onPure, $free) {
     while (true) {
-        if ($f->tag === 0) { // Pure
-            $curr = $f->binds;
-            $stack = [];
-            $first = null;
-            
-            while ($curr !== null) {
-                if ($curr instanceof BindLeaf) {
-                    $first = $curr->k;
+        if ($free->tag === 0) {
+            // Pure
+            $pendingBinds = $free->binds;
+            $rightBranches = [];
+            $continuation = null;
+
+            // The leftmost leaf is the next continuation; keep its right siblings.
+            while ($pendingBinds !== null) {
+                if ($pendingBinds instanceof BindLeaf) {
+                    $continuation = $pendingBinds->k;
                     break;
-                } else if ($curr instanceof BindNode) {
-                    $stack[] = $curr->right;
-                    $curr = $curr->left;
+                } elseif ($pendingBinds instanceof BindNode) {
+                    $rightBranches[] = $pendingBinds->right;
+                    $pendingBinds = $pendingBinds->left;
                 }
             }
 
-            if ($first === null) {
-                return $j($f->valueOrFa);
+            if ($continuation === null) {
+                return $onPure($free->valueOrFa);
             }
 
-            $restBinds = null;
-            foreach ($stack as $s) {
-                if ($restBinds === null) {
-                    $restBinds = $s;
+            $remainingBinds = null;
+            foreach ($rightBranches as $branch) {
+                if ($remainingBinds === null) {
+                    $remainingBinds = $branch;
                 } else {
-                    $restBinds = new BindNode($s, $restBinds);
+                    $remainingBinds = new BindNode($branch, $remainingBinds);
                 }
             }
 
-            $f2 = $first($f->valueOrFa);
-            
-            $newBinds = null;
-            if ($f2->binds === null) {
-                $newBinds = $restBinds;
-            } else if ($restBinds === null) {
-                $newBinds = $f2->binds;
-            } else {
-                $newBinds = new BindNode($f2->binds, $restBinds);
-            }
-            
-            $f = new FreeObj($f2->tag, $f2->valueOrFa, $newBinds);
+            $nextFree = $continuation($free->valueOrFa);
 
+            if ($nextFree->binds === null) {
+                $newBinds = $remainingBinds;
+            } elseif ($remainingBinds === null) {
+                $newBinds = $nextFree->binds;
+            } else {
+                $newBinds = new BindNode($nextFree->binds, $remainingBinds);
+            }
+
+            $free = new FreeObj($nextFree->tag, $nextFree->valueOrFa, $newBinds);
         } else {
             // Lift
-            $cont = function($b) use ($f) {
-                return new FreeObj(0, $b, $f->binds);
+            $resume = function ($value) use ($free) {
+                return new FreeObj(0, $value, $free->binds);
             };
-            $kf = $k($f->valueOrFa);
-            return $kf($cont);
+            $handleBind = $onBind($free->valueOrFa);
+            return $handleBind($resume);
         }
     }
 };
-
-$exports['resumePrime'] = $_resumePrime;
 
 $exports['BindNode'] = __NAMESPACE__ . '\\BindNode';
 $exports['BindLeaf'] = __NAMESPACE__ . '\\BindLeaf';
