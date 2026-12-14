@@ -1,57 +1,58 @@
 <?php
+declare(strict_types=1);
 
-class FreeObj
+namespace Control\Monad\Free;
+
+final class FreeObj
 {
-    public $tag; // 0 = Pure, 1 = Bind
-    public $valueOrFa;
-    public $binds;
-
-    public function __construct($tag, $valueOrFa, $binds = null)
-    {
-        $this->tag = $tag;
-        $this->valueOrFa = $valueOrFa;
-        $this->binds = $binds;
-    }
+    public function __construct(
+        public int $tag, // 0 = Pure, 1 = Bind
+        public mixed $valueOrFa,
+        public BindLeaf|BindNode|null $binds = null,
+    ) {}
 }
 
-class BindLeaf
+final class BindLeaf
 {
-    public $k;
-    public function __construct($k)
-    {
-        $this->k = $k;
-    }
+    public function __construct(
+        public mixed $k,
+    ) {}
 }
 
-class BindNode
+final class BindNode
 {
-    public $left;
-    public $right;
-    public function __construct($left, $right)
-    {
-        $this->left = $left;
-        $this->right = $right;
-    }
+    public function __construct(
+        public BindLeaf|BindNode $left,
+        public BindLeaf|BindNode $right,
+    ) {}
 }
 
-$exports['pureImpl'] = function ($a) {
+const bindNodeClass = BindNode::class;
+const bindLeafClass = BindLeaf::class;
+const freeObjClass = FreeObj::class;
+
+function pureImpl(mixed $a): FreeObj
+{
     return new FreeObj(0, $a);
-};
+}
 
-$exports['liftF'] = function ($fa) {
+function liftF(mixed $fa): FreeObj
+{
     return new FreeObj(1, $fa);
-};
+}
 
-$exports['bindImpl'] = function ($free, $continuation) {
+function bindImpl(FreeObj $free, callable $continuation): FreeObj
+{
     if ($free->binds === null) {
         $newBinds = new BindLeaf($continuation);
     } else {
         $newBinds = new BindNode($free->binds, new BindLeaf($continuation));
     }
     return new FreeObj($free->tag, $free->valueOrFa, $newBinds);
-};
+}
 
-$exports['resumePrime'] = function ($onBind, $onPure, $free) {
+function resumePrime(callable $onBind, callable $onPure, FreeObj $free): mixed
+{
     while (true) {
         if ($free->tag === 0) {
             // Pure
@@ -64,7 +65,8 @@ $exports['resumePrime'] = function ($onBind, $onPure, $free) {
                 if ($pendingBinds instanceof BindLeaf) {
                     $continuation = $pendingBinds->k;
                     break;
-                } elseif ($pendingBinds instanceof BindNode) {
+                }
+                if ($pendingBinds instanceof BindNode) {
                     $rightBranches[] = $pendingBinds->right;
                     $pendingBinds = $pendingBinds->left;
                 }
@@ -96,21 +98,9 @@ $exports['resumePrime'] = function ($onBind, $onPure, $free) {
             $free = new FreeObj($nextFree->tag, $nextFree->valueOrFa, $newBinds);
         } else {
             // Lift
-            $resume = function ($value) use ($free) {
-                return new FreeObj(0, $value, $free->binds);
-            };
+            $resume = static fn(mixed $value): FreeObj => new FreeObj(0, $value, $free->binds);
             $handleBind = $onBind($free->valueOrFa);
             return $handleBind($resume);
         }
     }
-};
-
-$exports['BindNode'] = __NAMESPACE__ . '\\BindNode';
-$exports['BindLeaf'] = __NAMESPACE__ . '\\BindLeaf';
-$exports['FreeObj'] = __NAMESPACE__ . '\\FreeObj';
-
-$exports['bindNodeClass'] = __NAMESPACE__ . '\\BindNode';
-$exports['bindLeafClass'] = __NAMESPACE__ . '\\BindLeaf';
-$exports['freeObjClass'] = __NAMESPACE__ . '\\FreeObj';
-
-return $exports;
+}
